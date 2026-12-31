@@ -1,0 +1,58 @@
+version: '3.8'
+
+services:
+  sqlserver:
+    image: mcr.microsoft.com/mssql/azure-sql-db-server:latest
+    environment:
+      - ACCEPT_EULA=Y
+      - MSSQL_SA_PASSWORD=***
+      - MSSQL_PID=Developer
+    ports:
+      - "1433:1433"
+    volumes:
+      - sqlserver-data:/var/opt/mssql
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql/bin/container-healthcheck.sh || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  api:
+    build:
+      context: .
+      dockerfile: ServerOps.Api/Dockerfile
+    depends_on:
+      sqlserver:
+        condition: service_healthy
+    environment:
+      - ConnectionStrings__DefaultConnection=Server=sqlserver;Database=ServerOps;User Id=sa;Password=${MSSQL_SA_PASSWORD};TrustServerCertificate=True
+      - ASPNETCORE_ENVIRONMENT=Production
+    ports:
+      - "5000:8080"
+
+  agent-vps:
+    build:
+      context: .
+      dockerfile: ServerOps.Agent/Dockerfile
+    depends_on:
+      - api
+    environment:
+      - ServerOps__ServerName=vps
+      - ServerOps__ApiUrl=http://api:8080
+      - ServerOps__CollectionInterval=60
+
+  web:
+    build:
+      context: .
+      dockerfile: ServerOps.Web/Dockerfile
+    depends_on:
+      - api
+    environment:
+      - ServerOps__ApiUrl=http://api:8080
+      - ASPNETCORE_ENVIRONMENT=Production
+    ports:
+      - "5001:8080"
+
+volumes:
+  sqlserver-data:

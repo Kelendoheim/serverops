@@ -1,0 +1,43 @@
+# .NET
+bin/
+obj/
+*.user
+*.suo
+*.Cache
+*.Cache
+.projectignore
+*.vspscc
+*.vssscc
+.builds
+*.pidb
+*.svclog
+*.scc
+
+# Visual Studio
+.vs/
+*.csproj.user
+
+# Rider
+.idea/
+*.sln.iml
+
+# Node (if any frontend tooling)
+node_modules/
+
+# Docker
+docker-compose.override.yml
+
+# Database
+*.mdf
+*.ldf
+
+# Logs
+*.log
+logs/
+
+# Secrets
+.env
+!.env.example
+appsettings.Development.json
+*.pfx
+*.key

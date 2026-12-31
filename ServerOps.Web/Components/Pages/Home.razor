@@ -1,0 +1,305 @@
+﻿@page "/"
+@inject HttpClient Http
+@using ServerOps.Shared.Models
+
+<PageTitle>ServerOps Dashboard</PageTitle>
+
+<h1>ServerOps Dashboard</h1>
+
+@if (isLoading)
+{
+    <p><em>Loading...</em></p>
+}
+else
+{
+    <div class="row">
+        <div class="col-md-3">
+            <div class="card">
+                <div class="card-header">
+                    <h5>CPU Usage</h5>
+                </div>
+                <div class="card-body">
+                    <h2>@(currentMetrics?.CpuUsagePercent.ToString("F1") ?? "N/A")%</h2>
+                    <div class="progress">
+                        <div class="progress-bar @(GetCpuBarClass())" 
+                             role="progressbar" 
+                             style="width: @(currentMetrics?.CpuUsagePercent ?? 0)%">
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="col-md-3">
+            <div class="card">
+                <div class="card-header">
+                    <h5>Memory</h5>
+                </div>
+                <div class="card-body">
+                    <h2>@(currentMetrics != null ? $"{currentMetrics.MemoryUsedMb:F0} / {currentMetrics.MemoryTotalMb:F0} MB" : "N/A")</h2>
+                    <div class="progress">
+                        <div class="progress-bar @(GetMemoryBarClass())" 
+                             role="progressbar" 
+                             style="width: @(GetMemoryPercent())%">
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="col-md-3">
+            <div class="card">
+                <div class="card-header">
+                    <h5>Disk</h5>
+                </div>
+                <div class="card-body">
+                    <h2>@(currentMetrics != null ? $"{currentMetrics.DiskUsedGb:F1} / {currentMetrics.DiskTotalGb:F1} GB" : "N/A")</h2>
+                    <div class="progress">
+                        <div class="progress-bar @(GetDiskBarClass())" 
+                             role="progressbar" 
+                             style="width: @(GetDiskPercent())%">
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="col-md-3">
+            <div class="card">
+                <div class="card-header">
+                    <h5>Uptime</h5>
+                </div>
+                <div class="card-body">
+                    <h2>@FormatUptime(currentMetrics?.UptimeSeconds ?? 0)</h2>
+                    <small class="text-muted">Load: @(currentMetrics?.LoadAverage1 ?? 0) / @(currentMetrics?.LoadAverage5 ?? 0) / @(currentMetrics?.LoadAverage15 ?? 0)</small>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="row mt-4">
+        <div class="col-md-12">
+            <div class="card">
+                <div class="card-header d-flex justify-content-between align-items-center">
+                    <h5 class="mb-0">Active Alerts</h5>
+                    <span class="badge bg-danger">@alerts.Count(a => !a.IsResolved) active</span>
+                </div>
+                <div class="card-body">
+                    @if (alerts.Count == 0)
+                    {
+                        <p class="text-muted">No active alerts</p>
+                    }
+                    else
+                    {
+                        <table class="table table-sm">
+                            <thead>
+                                <tr>
+                                    <th>Severity</th>
+                                    <th>Title</th>
+                                    <th>Message</th>
+                                    <th>Created</th>
+                                    <th>Actions</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var alert in alerts.Where(a => !a.IsResolved).Take(10))
+                                {
+                                    var alertId = alert.Id;
+                                    <tr>
+                                        <td>
+                                            <span class="badge bg-@(GetAlertBadgeClass(alert.Severity))">
+                                                @alert.Severity
+                                            </span>
+                                        </td>
+                                        <td>@alert.Title</td>
+                                        <td>@alert.Message</td>
+                                        <td>@alert.CreatedAt.ToString("g")</td>
+                                        <td>
+                                            <button class="btn btn-sm btn-outline-primary" @onclick="() => ResolveAlert(alertId)">
+                                                Resolve
+                                            </button>
+                                        </td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    }
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="row mt-4">
+        <div class="col-md-12">
+            <div class="card">
+                <div class="card-header">
+                    <h5>Services</h5>
+                </div>
+                <div class="card-body">
+                    @if (services.Count == 0)
+                    {
+                        <p class="text-muted">No service data available</p>
+                    }
+                    else
+                    {
+                        <table class="table table-sm table-striped">
+                            <thead>
+                                <tr>
+                                    <th>Service</th>
+                                    <th>Status</th>
+                                    <th>State</th>
+                                    <th>Started</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var service in services.Take(20))
+                                {
+                                    <tr>
+                                        <td>@service.ServiceName</td>
+                                        <td>
+                                            <span class="badge bg-@(GetServiceBadgeClass(service.Status))">
+                                                @service.Status
+                                            </span>
+                                        </td>
+                                        <td>@service.State</td>
+                                        <td>@(service.StartedAt?.ToString("g") ?? "N/A")</td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    }
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    private SystemMetricsDto? currentMetrics;
+    private List<Alert> alerts = new();
+    private List<ServiceStatusDto> services = new();
+    private bool isLoading = true;
+    private string serverName = "spark";
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadData();
+    }
+
+    private async Task LoadData()
+    {
+        try
+        {
+            isLoading = true;
+            StateHasChanged();
+
+            // Load metrics
+            var metricsResponse = await Http.GetFromJsonAsync<SystemMetricsDto>($"/api/metrics/latest/{serverName}");
+            currentMetrics = metricsResponse;
+
+            // Load alerts
+            var alertsResponse = await Http.GetFromJsonAsync<List<Alert>>($"/api/alerts?serverName={serverName}");
+            alerts = alertsResponse ?? new List<Alert>();
+
+            // Load services
+            var servicesResponse = await Http.GetFromJsonAsync<List<ServiceStatusDto>>($"/api/services/{serverName}");
+            services = servicesResponse ?? new List<ServiceStatusDto>();
+        }
+        catch (HttpRequestException)
+        {
+            // API not available yet - use mock data for demo
+            currentMetrics = new SystemMetricsDto
+            {
+                CpuUsagePercent = 45.2,
+                MemoryUsedMb = 4096,
+                MemoryTotalMb = 8192,
+                DiskUsedGb = 120.5,
+                DiskTotalGb = 250.0,
+                UptimeSeconds = 86400 * 7,
+                LoadAverage1 = 2,
+                LoadAverage5 = 1,
+                LoadAverage15 = 1
+            };
+        }
+        finally
+        {
+            isLoading = false;
+            StateHasChanged();
+        }
+    }
+
+    private string GetCpuBarClass()
+    {
+        var cpu = currentMetrics?.CpuUsagePercent ?? 0;
+        return cpu > 90 ? "bg-danger" : cpu > 70 ? "bg-warning" : "bg-success";
+    }
+
+    private double GetMemoryPercent()
+    {
+        if (currentMetrics == null || currentMetrics.MemoryTotalMb == 0) return 0;
+        return (currentMetrics.MemoryUsedMb / currentMetrics.MemoryTotalMb) * 100;
+    }
+
+    private string GetMemoryBarClass()
+    {
+        var percent = GetMemoryPercent();
+        return percent > 90 ? "bg-danger" : percent > 70 ? "bg-warning" : "bg-success";
+    }
+
+    private double GetDiskPercent()
+    {
+        if (currentMetrics == null || currentMetrics.DiskTotalGb == 0) return 0;
+        return (currentMetrics.DiskUsedGb / currentMetrics.DiskTotalGb) * 100;
+    }
+
+    private string GetDiskBarClass()
+    {
+        var percent = GetDiskPercent();
+        return percent > 90 ? "bg-danger" : percent > 70 ? "bg-warning" : "bg-success";
+    }
+
+    private string GetAlertBadgeClass(string severity)
+    {
+        return severity.ToLower() switch
+        {
+            "critical" => "danger",
+            "warning" => "warning",
+            _ => "info"
+        };
+    }
+
+    private string GetServiceBadgeClass(string status)
+    {
+        return status.ToLower() switch
+        {
+            "active" => "success",
+            "failed" => "danger",
+            "inactive" => "secondary",
+            _ => "warning"
+        };
+    }
+
+    private string FormatUptime(double seconds)
+    {
+        var days = (int)(seconds / 86400);
+        var hours = (int)((seconds % 86400) / 3600);
+        var minutes = (int)((seconds % 3600) / 60);
+        
+        if (days > 0) return $"{days}d {hours}h";
+        if (hours > 0) return $"{hours}h {minutes}m";
+        return $"{minutes}m";
+    }
+
+    private async Task ResolveAlert(int alertId)
+    {
+        try
+        {
+            await Http.PostAsync($"/api/alerts/{alertId}/resolve", null);
+            await LoadData();
+        }
+        catch
+        {
+            // Ignore errors for now
+        }
+    }
+}
