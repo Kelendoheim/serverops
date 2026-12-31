@@ -23,21 +23,20 @@ public class LinuxSystemMetricsCollector : ISystemMetricsCollector
         var memInfo = await File.ReadAllLinesAsync("/proc/meminfo");
         foreach (var line in memInfo)
         {
-            if (line.StartsWith("MemTotal:"))
+            // Values look like "MemTotal:  8126088 kB" - parse the numeric token
+            // before the unit so the "kB" suffix doesn't break decimal parsing.
+            var parts = line.Split(':', StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length < 2) continue;
+            var valueToken = parts[1].Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
+            if (string.IsNullOrEmpty(valueToken)) continue;
+
+            if (line.StartsWith("MemTotal:") && decimal.TryParse(valueToken, out var memTotalKb))
             {
-                var parts = line.Split(':', StringSplitOptions.RemoveEmptyEntries);
-                if (parts.Length > 1 && decimal.TryParse(parts[1].Trim(), out var memTotalKb))
-                {
-                    metrics.MemoryTotalMb = (double)(memTotalKb / 1024);
-                }
+                metrics.MemoryTotalMb = (double)(memTotalKb / 1024);
             }
-            else if (line.StartsWith("MemAvailable:"))
+            else if (line.StartsWith("MemAvailable:") && decimal.TryParse(valueToken, out var memAvailKb))
             {
-                var parts = line.Split(':', StringSplitOptions.RemoveEmptyEntries);
-                if (parts.Length > 1 && decimal.TryParse(parts[1].Trim(), out var memAvailKb))
-                {
-                    metrics.MemoryUsedMb = metrics.MemoryTotalMb - (double)(memAvailKb / 1024);
-                }
+                metrics.MemoryUsedMb = metrics.MemoryTotalMb - (double)(memAvailKb / 1024);
             }
         }
 
