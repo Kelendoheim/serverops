@@ -1,119 +1,101 @@
-# ServerOps Dashboard — Quick Start Guide
+# 🚀 ServerOps Quick Start
 
-## What You Have
+Get the full stack running locally, or deploy it to a server.
 
-A complete .NET 8 solution with:
-- **API** that accepts metrics from agents and stores them in SQL Server
-- **Agent** that collects system metrics, service status, and security audits from Linux servers
-- **Blazor Server dashboard** (template ready for UI implementation)
-- **Database schema** with T-SQL stored procedures for metrics aggregation and alerting
-- **Docker Compose** setup for full-stack deployment
+## Prerequisites
 
-## Project Structure
+- **.NET 8 SDK** (to build/run the projects)
+- **SQL Server** — either Docker, or an existing instance you can reach
+- **Docker + docker compose** (optional, for the containerized path)
 
-```
-serverops/
-├── ServerOps.Api/          # REST API + database service
-├── ServerOps.Agent/        # Linux metrics collector
-├── ServerOps.Web/          # Blazor Server dashboard (UI pending)
-├── ServerOps.Shared/       # Common models and DTOs
-├── database/
-│   └── schema.sql          # T-SQL schema + stored procedures
-├── docker-compose.yml      # Full-stack deployment
-└── PROJECT_STATUS.md       # Detailed status and next steps
-```
+## 1. Start SQL Server and load the schema
 
-## Next Steps
-
-### 1. Build the Blazor Dashboard UI
-The template is there, but you need to build the actual monitoring pages:
-- Real-time metrics display (CPU, memory, disk, network)
-- Service status table
-- Alert list with acknowledge/resolve buttons
-- Historical charts
-- Security audit summary
-
-### 2. Set Up SQL Server
-Options:
-- **Local Docker**: `docker-compose up -d sqlserver`
-- **Existing instance**: Update connection string in `appsettings.json`
-- **SQL Server Express**: Free, sufficient for home lab
-
-### 3. Deploy to Your Servers
-- **VPS**: Deploy API + one agent instance
-- **Spark**: Deploy another agent instance
-- Both agents send metrics to the central API
-
-### 4. Configure Alerting
-- Email (SMTP) notifications
-- Telegram bot notifications
-- Threshold rules (CPU > 90%, memory > 95%, disk > 90%)
-
-## Local Development
+If you're using Docker:
 
 ```bash
-# Start SQL Server
-cd ~/projects/serverops
-docker-compose up -d sqlserver
+docker compose up -d sqlserver
+```
 
-# Wait for SQL Server to initialize, then run the schema
-docker exec -i serverops-sqlserver-1 /opt/mssql-tools18/bin/sqlcmd \
-  -S localhost -U sa -P YourSt…as < database/schema.sql
+Then apply the schema (tables + stored procedures). Replace `CHANGE_ME` with
+your SQL Server `sa` password — it is **not** hardcoded anywhere in the repo:
 
-# Run API (terminal 1)
+```bash
+docker exec -i sqlserver /opt/mssql-tools18/bin/sqlcmd \
+  -S localhost -U sa -P 'CHANGE_ME' -C \
+  -i database/schema.sql
+```
+
+> Using an existing SQL Server instance instead? Just run `database/schema.sql`
+> against it with any SQL client (Azure Data Studio, `sqlcmd`, etc.).
+
+## 2. Configure the connection
+
+Secrets live in environment variables, never in committed files. Copy the
+example and set your SQL Server `sa` password:
+
+```bash
+cp .env.example .env
+# edit MSSQL_SA_PASSWORD in .env  (.env is gitignored)
+```
+
+The API reads `ConnectionStrings__DefaultConnection` (from the environment or
+`appsettings.json`) — a standard SQL Server ADO.NET connection string naming the
+server, database, and `sa` login, with `TrustServerCertificate=True`. The Docker
+stack wires this from `.env` automatically; for a local `dotnet run`, set that
+environment variable with your own password. Keep the password in `.env` / the
+environment — never in a committed file.
+
+## 3. Run the stack
+
+Three terminals:
+
+```bash
+# Terminal 1 — REST API
 dotnet run --project ServerOps.Api
 
-# Run Agent (terminal 2)
-dotnet run --project ServerOps.Agent
+# Terminal 2 — collector agent (point it at the API; name this host)
+ServerOps__ApiUrl=http://localhost:5053 ServerOps__ServerName=web01 \
+  dotnet run --project ServerOps.Agent
 
-# Run Web (terminal 3, once UI is built)
+# Terminal 3 — dashboard
 dotnet run --project ServerOps.Web
 ```
 
-## Configuration
+Open the dashboard URL it prints. Metrics appear within one collection interval
+(the agent submits on startup, then every 60s by default).
 
-### API (`ServerOps.Api/appsettings.json`)
-```json
-{
-  "ConnectionStrings": {
-    "DefaultConnection": "Server=localhost,1433;Database=ServerOps;User Id=sa;Password=YourSt…True"
-  }
-}
-```
-
-### Agent (`ServerOps.Agent/appsettings.json`)
-```json
-{
-  "ServerOps": {
-    "ServerName": "spark",
-    "ApiUrl": "http://localhost:5000",
-    "CollectionInterval": 60
-  }
-}
-```
-
-## What This Showcases for the Job
-
-1. **T-SQL stored procedures** — Complex queries, threshold alerting, time-series aggregation
-2. **REST API design** — Distributed data collection from multiple servers
-3. **Real-time monitoring** — Blazor Server + SignalR for live updates
-4. **Security auditing** — Fail2ban, firewall, updates checks
-5. **Production architecture** — Docker deployment, configuration management
-6. **AI-assisted development** — Built with HAL collaboration (your inLogic story)
-
-## Git Repo
-
-Already initialized with initial commit. Ready to push to GitHub when you want it public.
+## 4. Or run everything with Docker
 
 ```bash
-# Create repo on GitHub, then:
-git remote add origin https://github.com/Kelendoheim/serverops.git
-git push -u origin main
+docker compose up -d --build
 ```
 
-## Questions?
+This brings up SQL Server, the API, an agent, and the web dashboard together.
 
-- **Where to start?** Build the Blazor dashboard UI
-- **Need help with UI?** I can build the dashboard components
-- **Want to deploy now?** Set up SQL Server and run the agents
-- **Resume/cover letter?** Wait until the project is functional and deployed
+## Verify it works
+
+```bash
+# Latest metrics for a server the agent has reported (use your ServerName)
+curl http://localhost:5053/api/metrics/latest/web01
+
+# Active alerts
+curl http://localhost:5053/api/alerts
+```
+
+## Deploying to a server
+
+The reference production deployment runs the API and agent as **systemd
+services** from self-contained binaries, with SQL Server bound to loopback
+(`127.0.0.1`) so the database is never reachable from the network:
+
+```bash
+# Publish a self-contained binary for the target architecture
+dotnet publish -c Release -r linux-x64 --self-contained true -o ./publish
+
+# Run under systemd with config via environment, e.g.:
+#   Environment=ConnectionStrings__DefaultConnection=...
+#   Environment=ServerOps__ApiUrl=http://localhost:5053
+```
+
+Keep secrets in environment / a protected `.env`, and bind the database and API
+to loopback unless you deliberately expose them behind authentication.
